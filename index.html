@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>家さがしマップ</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 実用の道具。静かで、地図が主役
+   IDEA: 不動産チラシの「周辺環境」欄を、地図上の円に置き換える作業台
+   PICTURE: 重なりの濃い所が赤く浮かぶ地図
+   COLOUR and TYPE: 白い作業面、墨の文字、候補範囲だけ強い赤 / Zen Kaku Gothic New
+   LAYOUT: スマホは地図が上・操作が下。広い画面は操作が左・地図が右 */
+:root{color-scheme:light dark;--bg:light-dark(#f3f1ec,#141312);--panel:light-dark(#fff,#1e1d1b);--ink:light-dark(#1c1b1a,#efece6);--sub:light-dark(#6b6760,#a7a29a);--line:light-dark(#e3dfd7,#34322e);--hot:#e0245e;--warm:#f08c00;--btn:light-dark(#1c1b1a,#efece6);--btnink:light-dark(#fff,#141312);--soft:light-dark(#f6f4f0,#262522)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
+button,input,textarea,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{display:grid;grid-template-rows:48vh auto;grid-template-rows:48svh auto;min-height:100%}
+#mapwrap{position:sticky;top:0;z-index:5;border-bottom:1px solid var(--line)}
+#map{position:absolute;inset:0;background:var(--soft)}
+#legend{position:absolute;left:10px;bottom:10px;z-index:500;background:var(--panel);border-radius:10px;padding:6px 10px;font-size:13px;box-shadow:0 2px 10px #0002;display:flex;gap:10px;align-items:center}
+#legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+#placing{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:600;background:var(--hot);color:#fff;border-radius:999px;padding:8px 16px;font-size:14px;font-weight:700;display:none;box-shadow:0 2px 12px #0003;white-space:nowrap}
+#placing button{background:#fff3;border:0;border-radius:999px;color:#fff;padding:2px 10px;margin-left:8px}
+#panel{padding:16px max(16px,env(safe-area-inset-left)) calc(40px + env(safe-area-inset-bottom));max-width:560px;width:100%;margin:0 auto}
+@media(min-width:900px){#app{grid-template-columns:440px 1fr;grid-template-rows:100vh}#mapwrap{order:2;height:100vh;border:0}#panel{order:1;height:100vh;overflow:auto;border-right:1px solid var(--line)}}
+h1{font-size:22px;line-height:1.2;margin:0}
+h2{font-size:16px;margin:0 0 8px}
+.top{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:13px;color:var(--sub);margin:8px 0 4px}
+input[type=text],input[type=url],textarea,select{width:100%;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--soft)}
+textarea{min-height:110px;resize:vertical}
+input:focus-visible,textarea:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--panel);font-weight:700;cursor:pointer}
+.btn.main{background:var(--btn);color:var(--btnink);border-color:var(--btn);width:100%;font-size:17px;margin-top:10px}
+.btn.sm{min-height:36px;padding:0 10px;font-size:13px;border-radius:9px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.hint{font-size:13px;color:var(--sub);margin:6px 0 0}
+#status{font-size:14px;margin-top:8px;min-height:1.4em}
+#result{display:none}
+#result .big{font-size:18px;font-weight:700;line-height:1.4;margin:0 0 6px}
+#result a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:12px;background:var(--hot);color:#fff;text-decoration:none;font-weight:700;font-size:15px}
+#result a.alt{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+.fac{border-top:1px solid var(--line);padding:10px 0}
+.fac:first-child{border-top:0}
+.fac .nm{font-weight:700;line-height:1.35;display:flex;gap:8px;align-items:flex-start}
+.fac .nm input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--hot)}
+.fac .meta{font-size:13px;color:var(--sub);margin:2px 0 6px 30px}
+.fac .ok{color:#1a7f37}.fac .ng{color:var(--hot)}
+.fac .acts{margin-left:30px}
+.fac.off .nm span{opacity:.45;text-decoration:line-through}
+.coord{display:none;margin:6px 0 0 30px}
+.coord.show{display:flex;gap:6px}
+.add{display:grid;grid-template-columns:minmax(0,1fr) 80px 64px;gap:6px;margin-top:8px}
+.add input{padding:8px 10px}
+details summary{cursor:pointer;font-weight:700;min-height:32px}
+.set{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.5em;gap:8px;align-items:center;font-size:14px;margin-top:10px}
+.set input[type=range]{width:100%;accent-color:var(--hot)}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{flex:1;min-height:40px;border:0;background:var(--panel);font-size:14px}
+.seg button.on{background:var(--btn);color:var(--btnink);font-weight:700}
+.tips{font-size:14px;margin:6px 0 0;padding-left:1.2em}
+.tips li{margin:4px 0}
+.leaflet-container{font:inherit}
+.lbl{background:var(--panel)!important;color:var(--ink)!important;border:0!important;border-radius:6px!important;font-size:12px!important;padding:1px 6px!important;box-shadow:0 1px 4px #0003!important}
+.lbl::before{display:none}
+.pop a{display:block;margin-top:6px;font-weight:700}
+.house{width:30px;height:30px;border-radius:50% 50% 50% 0;background:var(--hot);transform:rotate(-45deg);border:3px solid #fff;box-shadow:0 2px 8px #0005}
+</style>
+<div id="app">
+ <div id="mapwrap"><div id="map"></div>
+  <div id="legend"><span><i style="background:var(--hot)"></i>全部に当てはまる</span><span><i style="background:var(--warm);opacity:.7"></i>1つだけ外れる</span></div>
+  <div id="placing"><span id="placingTxt"></span><button id="placingCancel" type="button">やめる</button></div>
+ </div>
+ <aside id="panel">
+  <div class="top"><h1>家さがしマップ</h1>
+   <div class="row"><select id="propSel" aria-label="保存した物件"></select><button class="btn sm" id="newProp" type="button">＋新しい物件</button></div>
+  </div>
+
+  <div class="card">
+   <h2>物件</h2>
+   <label for="pName">メモ用の名前</label><input type="text" id="pName" placeholder="例：苦楽園 4,280万 土地45坪">
+   <label for="pArea">地区（分かる所まで）</label><input type="text" id="pArea" placeholder="例：西宮市樋之池町">
+   <label for="pUrl">物件ページのURL</label><input type="url" id="pUrl" placeholder="https://">
+   <p class="hint" id="urlLink"></p>
+  </div>
+
+  <div class="card">
+   <h2>周辺情報を貼り付け</h2>
+   <textarea id="raw" placeholder="西宮市立越木岩幼稚園まで194m(徒歩3分)&#10;セブンイレブン 西宮樋之池町店まで448m(徒歩6分)&#10;…"></textarea>
+   <p class="hint">スクショは、写真アプリで文字を長押し →「すべてを選択」→ コピーで、そのまま貼れます。何枚分でも足していけます。</p>
+   <button class="btn main" id="go" type="button">読み取って地図に重ねる</button>
+   <div id="status" role="status"></div>
+  </div>
+
+  <div class="card" id="result">
+   <p class="big" id="resBig"></p>
+   <p class="hint" id="resSub" style="margin:0 0 10px"></p>
+   <div class="row" id="resLinks"></div>
+  </div>
+
+  <div class="card">
+   <h2>施設（タップで調整）</h2>
+   <div id="facs"><p class="hint">まだありません。上に貼り付けてください。</p></div>
+   <div class="add"><input type="text" id="addName" placeholder="施設名を足す"><input type="text" id="addM" inputmode="numeric" placeholder="距離m"><input type="text" id="addMin" inputmode="numeric" placeholder="徒歩分"></div>
+   <button class="btn sm" id="addBtn" type="button" style="margin-top:6px">追加して探す</button>
+  </div>
+
+  <div class="card">
+   <details>
+    <summary>円の太さの決め方</summary>
+    <div class="set"><span>距離の種類</span><div class="seg" id="kind"><button type="button" data-v="road">道のり</button><button type="button" data-v="line">直線</button></div><span></span></div>
+    <div class="set"><span>回り道の度合い</span><input type="range" id="k" min="1" max="1.8" step="0.05"><output id="kOut"></output></div>
+    <div class="set"><span>位置のゆとり</span><input type="range" id="slack" min="0" max="200" step="10"><output id="slackOut"></output></div>
+    <ul class="tips">
+     <li>不動産広告の距離はふつう<b>道のり</b>です。家と施設のまっすぐの距離は「道のり÷回り道の度合い」から「道のり」の間に入るので、その幅を輪にしています。</li>
+     <li>徒歩分しかないときは、広告のルール（<b>80m＝1分</b>、端数は切り上げ）で道のりに直します。例：3分＝161〜240m。</li>
+     <li>学校や公園は敷地が広く、地図の点が門からずれるので、<b>位置のゆとり</b>で吸収します。どこにも当てはまらないときは、ここを広げてください。</li>
+    </ul>
+   </details>
+  </div>
+
+  <div class="card">
+   <h2>絞り込みメモ</h2>
+   <textarea id="notes" placeholder="例：南道路・間口広め／LDKは南向き／写真の奥に山が見える／隣は駐車場"></textarea>
+   <ul class="tips">
+    <li>赤い範囲が出たら、右上で<b>航空写真</b>に切り替え、道路の向き・敷地の形・屋根を写真と見比べます。</li>
+    <li>間取り図の方位記号から「道路はどちら側か」「敷地は縦長か横長か」を読んでおくと、航空写真で一気に減ります。</li>
+    <li>当たりの家は、地図を長押し（パソコンはクリック）→ ストリートビューで外観を確かめます。</li>
+   </ul>
+  </div>
+  <p class="hint">施設の位置探しは OpenStreetMap（Nominatim・Photon）、地図は国土地理院・OpenStreetMap。物件ごとの入力はこの端末のブラウザにだけ保存されます。</p>
+ </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+/* ---------- 保存 ---------- */
+const KEY='iesagashi.v1',GKEY='iesagashi.geo.v1';
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
+const newProp=()=>({id:Date.now().toString(36),name:'',area:'',url:'',raw:'',items:[],notes:'',areaGeo:null,set:{kind:'road',k:1.35,slack:50}});
+let store=load(KEY,null);
+if(!store||!Array.isArray(store.props)||!store.props.length){store={props:[newProp()],cur:null};store.cur=store.props[0].id}
+let geoCache=load(GKEY,{});
+const P=()=>store.props.find(p=>p.id===store.cur)||store.props[0];
+let saveT;const persist=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{if(!save(KEY,store)){geoCache={};save(GKEY,{});if(!save(KEY,store))status('保存できませんでした（ブラウザの保存領域がいっぱい）。使わない物件を消してください。')}},300)};
+
+/* ---------- 小道具 ---------- */
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const z2h=s=>s.replace(/[０-９Ａ-Ｚａ-ｚ．，（）：＠]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/ｍ/g,'m').replace(/㎞/g,'km').replace(/㎡/g,'m2').replace(/\u3000/g,' ');
+const distM=(a,b)=>{const R=6371000,t=Math.PI/180,dl=(b.lat-a.lat)*t,dn=(b.lng-a.lng)*t;const x=Math.sin(dl/2)**2+Math.cos(a.lat*t)*Math.cos(b.lat*t)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+const status=t=>{$('status').textContent=t};
+
+/* ---------- 周辺情報の読み取り ---------- */
+function clean(n){return n.replace(/^[・\-\s]+/,'').replace(/[\s:：]+$/,'').replace(/\s*(より|から|まで|迄)$/,'').trim()}
+const SEP='(?:まで|迄|より|から)';
+function parseText(t){
+ t=z2h(t).replace(/\r/g,'');
+ const lines=t.split('\n').map(s=>s.trim()).filter(Boolean),out=[];
+ for(const l of lines){
+  const prev=out[out.length-1];
+  const cont=prev!=null&&/(徒歩|約|[(（]|[\d.,]|まで|迄|km|m)$/.test(prev)&&/^(\d|[)）分]|徒歩|約|m|km)/.test(l)&&!/まで|迄/.test(l);
+  const head=prev!=null&&!/\d/.test(prev)&&/(?:[都道府県市区町村]立|私立|国立|株式会社|生活協同組合|コープこうべ|医療法人|社会福祉法人)$/.test(prev);
+  if(cont||head)out[out.length-1]+=(head?'':'')+l;else out.push(l);
+ }
+ const items=[];let cat='';
+ const M='(km|m)(?![2²])';
+ for(const l of out){
+  let m=l.match(new RegExp('^(.+?)\\s*'+SEP+'\\s*(?:約)?\\s*([\\d.,]+)\\s*'+M+'(?:\\s*[(（]?\\s*(?:徒歩|歩いて)?\\s*(?:約)?\\s*(\\d+)\\s*分)?','i'))
+     ||l.match(new RegExp('^(.+?)\\s+(?:約)?([\\d.,]+)\\s*'+M+'(?:\\s*[(（]?\\s*(?:徒歩)?\\s*(\\d+)\\s*分)?','i'));
+  if(m){let d=parseFloat(m[2].replace(/,/g,''));if(/km/i.test(m[3]))d*=1000;items.push({name:clean(m[1]),cat,m:Math.round(d),min:m[4]?+m[4]:null});continue}
+  const w=l.match(new RegExp('^(.+?)\\s*'+SEP+'?\\s*[(（]?\\s*徒歩\\s*(?:約)?\\s*(\\d+)\\s*分(?!以内|圏内)(?:\\s*[)）]?\\s*[(（]\\s*(?:約)?\\s*([\\d.,]+)\\s*'+M+')?','i'));
+  if(w&&!/^徒歩/.test(l)){let d=null;if(w[3]){d=parseFloat(w[3].replace(/,/g,''));if(/km/i.test(w[4]))d*=1000;d=Math.round(d)}items.push({name:clean(w[1]),cat,m:d,min:+w[2]});continue}
+  if(l.length<=14&&!/\d/.test(l))cat=l;
+ }
+ return items.filter(i=>i.name.length>=2);
+}
+
+/* ---------- 施設の位置探し ---------- */
+let lastNom=0;
+async function nom(params){
+ const wait=1100-(Date.now()-lastNom);if(wait>0)await sleep(wait);lastNom=Date.now();
+ const r=await fetch('https://nominatim.openstreetmap.org/search?'+new URLSearchParams({format:'jsonv2',countrycodes:'jp','accept-language':'ja',...params}));
+ if(!r.ok){const e=new Error('検索サービス '+r.status);e.stop=r.status===429||r.status===403;throw e}return r.json();
+}
+async function photon(q,c){
+ const r=await fetch('https://photon.komoot.io/api/?'+new URLSearchParams({q,lat:c.lat,lon:c.lng,limit:8}));
+ if(!r.ok)throw new Error('検索サービス '+r.status);const j=await r.json();
+ return (j.features||[]).map(f=>({lat:f.geometry.coordinates[1],lng:f.geometry.coordinates[0],label:[f.properties.name,f.properties.street,f.properties.locality||f.properties.district||f.properties.city].filter(Boolean).join(' / ')}));
+}
+async function cached(key,fn){if(geoCache[key])return geoCache[key];const v=await fn();const ks=Object.keys(geoCache);if(ks.length>400)ks.slice(0,200).forEach(k=>delete geoCache[k]);geoCache[key]=v;save(GKEY,geoCache);return v}
+const box=(c,m)=>{const dl=m/111320,dn=m/(111320*Math.cos(c.lat*Math.PI/180));return [c.lng-dn,c.lat+dl,c.lng+dn,c.lat-dl].map(v=>v.toFixed(5)).join(',')};
+function variants(name){
+ const n=name.replace(/\s+/g,' ').trim(),v=[];
+ const fix=s=>s.replace(/セブンイレブン/g,'セブン-イレブン').replace(/スーパ[-－ー]\s/g,'スーパー ').replace(/スーパ[-－]$/,'スーパー').replace(/ファミマ/g,'ファミリーマート');
+ const push=s=>{s=s.trim();if(s.length>=2&&!v.includes(s))v.push(s)};
+ push(n);push(fix(n));push(n.replace(/ /g,''));
+ if(/[ノ之]/.test(n)){push(n.replace(/ノ/g,'之'));push(n.replace(/之/g,'ノ'))}
+ push(n.replace(/^\S*?[都道府県]?\S*?[市区町村]立/,''));
+ const parts=fix(n).split(' ');
+ if(parts.length>1){push(parts.slice(-2).join(' '));const last=parts[parts.length-1];if(!/^\S{1,4}店$/.test(last))push(last)}
+ return v;
+}
+async function findPlace(it,c){
+ const vb=c?box(c,4500):null;let cands=[];
+ for(const q of variants(it.name)){
+  const p={q,limit:5};if(vb){p.viewbox=vb;p.bounded=1}
+  const res=await cached('n|'+q+'|'+(vb||''),()=>nom(p));
+  cands=res.map(r=>({lat:+r.lat,lng:+r.lon,label:r.display_name.split(',').slice(0,3).join(' ')}));
+  if(cands.length)break;
+ }
+ if(!cands.length&&c){
+  for(const q of variants(it.name).slice(0,3)){
+   const res=await cached('p|'+q+'|'+c.lat.toFixed(2)+','+c.lng.toFixed(2),()=>photon(q,c));
+   cands=res.filter(r=>distM(r,c)<5000);if(cands.length)break;
+  }
+ }
+ if(c)cands.sort((a,b)=>distM(a,c)-distM(b,c));
+ return cands.slice(0,5);
+}
+async function findArea(q){
+ const qs=[q,/[都道府県]/.test(q)?null:'兵庫県'+q].filter(Boolean);
+ for(const s of qs){
+  const res=await nom({q:s,limit:1,polygon_geojson:1,polygon_threshold:0.00005});
+  if(res.length){const r=res[0],g=r.geojson;return{lat:+r.lat,lng:+r.lon,label:r.display_name.split(',').slice(0,3).join(' '),geo:g&&/Polygon/.test(g.type)?g:null}}
+ }
+ return null;
+}
+
+/* ---------- 地図 ---------- */
+const map=L.map('map',{zoomControl:true,tap:true}).setView([34.735,135.29],12);
+const gsi='<a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院</a>';
+const base={
+ '地図':L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',{maxZoom:20,maxNativeZoom:18,attribution:gsi}),
+ '航空写真':L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',{maxZoom:20,maxNativeZoom:18,attribution:gsi}),
+ 'お店の名前つき':L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:20,maxNativeZoom:19,attribution:'© OpenStreetMap'})
+};
+base['地図'].addTo(map);L.control.layers(base,null,{position:'topright'}).addTo(map);
+const lyrFac=L.layerGroup().addTo(map),lyrArea=L.layerGroup().addTo(map);let heat=null,houseMk=null,last=null;
+const links=(lat,lng)=>({sv:`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat.toFixed(6)},${lng.toFixed(6)}`,gm:`https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}`});
+
+/* ---------- 円の重ね合わせ ---------- */
+function ring(it,s){
+ const k=s.kind==='line'?1:s.k;let rmin,rmax;
+ if(it.m!=null){rmin=rmax=it.m}else{rmax=it.min*80;rmin=Math.max(0,(it.min-1)*80)}
+ if(s.kind==='line'&&it.m!=null)return{outer:it.m+s.slack,inner:Math.max(0,it.m-s.slack)};
+ return{outer:rmax+s.slack,inner:Math.max(0,rmin/k-s.slack)};
+}
+function inRing(x,y,r){let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const[xi,yi]=r[i],[xj,yj]=r[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)c=!c}return c}
+function inPoly(x,y,g){if(g.bb&&(x<g.bb[0]||x>g.bb[2]||y<g.bb[1]||y>g.bb[3]))return false;const ps=g.type==='Polygon'?[g.coordinates]:g.coordinates;return ps.some(p=>inRing(x,y,p[0])&&!p.slice(1).some(h=>inRing(x,y,h)))}
+function compute(p){
+ const s=p.set,act=p.items.filter(i=>i.on!==false&&i.lat!=null);
+ const cons=act.map(i=>({i,...ring(i,s)}));
+ const poly=p.areaGeo&&p.areaGeo.geo?p.areaGeo.geo:null;
+ if(poly&&!poly.bb){let b=[180,90,-180,-90];(poly.type==='Polygon'?[poly.coordinates]:poly.coordinates).forEach(pl=>pl[0].forEach(([x,y])=>{b=[Math.min(b[0],x),Math.min(b[1],y),Math.max(b[2],x),Math.max(b[3],y)]}));poly.bb=b}
+ const total=cons.length+(poly?1:0);
+ if(!cons.length)return null;
+ let S=-90,N=90,W=-180,E=180;const lat0=cons.reduce((a,c)=>a+c.i.lat,0)/cons.length;
+ const mlat=111320,mlng=111320*Math.cos(lat0*Math.PI/180);
+ let uS=90,uN=-90,uW=180,uE=-180;
+ for(const c of cons){const dl=c.outer/mlat,dn=c.outer/mlng;S=Math.max(S,c.i.lat-dl);N=Math.min(N,c.i.lat+dl);W=Math.max(W,c.i.lng-dn);E=Math.min(E,c.i.lng+dn);uS=Math.min(uS,c.i.lat-dl);uN=Math.max(uN,c.i.lat+dl);uW=Math.min(uW,c.i.lng-dn);uE=Math.max(uE,c.i.lng+dn)}
+ // 全部の円の外枠が重なる所があればそこ＋周り、なければ全体
+ if(S<N&&W<E){const pl=(N-S)*.6+150/mlat,pn=(E-W)*.6+150/mlng;S=Math.max(uS,S-pl);N=Math.min(uN,N+pl);W=Math.max(uW,W-pn);E=Math.min(uE,E+pn)}else{S=uS;N=uN;W=uW;E=uE}
+ const hM=(N-S)*mlat,wM=(E-W)*mlng,cell=Math.max(3,Math.max(hM,wM)/420);
+ const nx=Math.max(1,Math.ceil(wM/cell)),ny=Math.max(1,Math.ceil(hM/cell));
+ const cnt=new Uint8Array(nx*ny),miss=new Float64Array(cons.length);
+ const cx=cons.map(c=>(c.i.lng-W)*mlng),cy=cons.map(c=>(N-c.i.lat)*mlat),o2=cons.map(c=>c.outer**2),n2=cons.map(c=>c.inner**2);
+ let max=0;
+ for(let y=0;y<ny;y++){const py=(y+.5)*cell,lat=N-py/mlat;
+  for(let x=0;x<nx;x++){const px=(x+.5)*cell;let n=0;
+   for(let k=0;k<cons.length;k++){const dx=px-cx[k],dy=py-cy[k],d=dx*dx+dy*dy;if(d<=o2[k]&&d>=n2[k])n++}
+   if(poly&&n>=total-2&&inPoly(W+px/mlng,lat,poly))n++;
+   cnt[y*nx+x]=n;if(n>max)max=n}}
+ // いちばん多い所の中心と、そこで外れやすい施設
+ let sx=0,sy=0,m=0,minX=nx,maxX=0,minY=ny,maxY=0;
+ for(let y=0;y<ny;y++)for(let x=0;x<nx;x++)if(cnt[y*nx+x]===max&&max>0){m++;sx+=x;sy+=y;if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
+  if(max<total){const px=(x+.5)*cell,py=(y+.5)*cell;for(let k=0;k<cons.length;k++){const dx=px-cx[k],dy=py-cy[k],d=dx*dx+dy*dy;if(!(d<=o2[k]&&d>=n2[k]))miss[k]++}}}
+ if(!m)return null;
+ const ax=sx/m,ay=sy/m;let bx=0,by=0,bd=1e18;for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++)if(cnt[y*nx+x]===max){const d=(x-ax)**2+(y-ay)**2;if(d<bd){bd=d;bx=x;by=y}}
+ const ctr={lat:N-(by+.5)*cell/mlat,lng:W+(bx+.5)*cell/mlng};
+ let worst=-1;if(max<total){let b=0;miss.forEach((v,k)=>{if(v>b){b=v;worst=k}})}
+ return{cnt,nx,ny,cell,bounds:[[N-ny*cell/mlat,W],[N,W+nx*cell/mlng]],max,total,cons,area:m*cell*cell,span:[(maxX-minX+1)*cell,(maxY-minY+1)*cell],ctr,worst:worst>=0?cons[worst].i:null,
+  fit:[[N-(maxY+1)*cell/mlat,W+minX*cell/mlng],[N-minY*cell/mlat,W+(maxX+1)*cell/mlng]]};
+}
+function draw(fit){
+ const p=P();lyrFac.clearLayers();lyrArea.clearLayers();if(heat){map.removeLayer(heat);heat=null}if(houseMk){map.removeLayer(houseMk);houseMk=null}
+ if(p.areaGeo&&p.areaGeo.geo)L.geoJSON(p.areaGeo.geo,{style:{color:'#555',weight:2,dashArray:'6 6',fill:false},interactive:false}).addTo(lyrArea);
+ const r=compute(p);last=r;
+ for(const it of p.items){if(it.lat==null)continue;const off=it.on===false,rg=ring(it,p.set);
+  L.circleMarker([it.lat,it.lng],{radius:6,color:'#fff',weight:2,fillColor:off?'#999':'#1c1b1a',fillOpacity:1}).bindTooltip(esc(it.name.slice(0,14)),{permanent:true,direction:'top',className:'lbl',offset:[0,-6]}).addTo(lyrFac);
+  if(!off){L.circle([it.lat,it.lng],{radius:rg.outer,color:'#1c1b1a',weight:1,opacity:.45,dashArray:'4 5',fill:false,interactive:false}).addTo(lyrFac);
+   if(rg.inner>0)L.circle([it.lat,it.lng],{radius:rg.inner,color:'#1c1b1a',weight:1,opacity:.25,dashArray:'1 5',fill:false,interactive:false}).addTo(lyrFac)}}
+ const res=$('result');
+ if(!r){res.style.display='none';return}
+ const cv=document.createElement('canvas');cv.width=r.nx;cv.height=r.ny;const ctx=cv.getContext('2d'),img=ctx.createImageData(r.nx,r.ny);
+ for(let i=0;i<r.cnt.length;i++){const n=r.cnt[i];let c=null;
+  if(n===r.total)c=[224,36,94,170];else if(n===r.max&&r.max<r.total)c=[240,140,0,170];else if(n===r.total-1&&r.total>=3)c=[240,140,0,80];
+  if(c){img.data.set(c,i*4)}}
+ ctx.putImageData(img,0,0);
+ heat=L.imageOverlay(cv.toDataURL(),r.bounds,{opacity:1,interactive:false,className:'heat'}).addTo(map);
+ const l=links(r.ctr.lat,r.ctr.lng);
+ houseMk=L.marker([r.ctr.lat,r.ctr.lng],{icon:L.divIcon({className:'',html:'<div class="house"></div>',iconSize:[30,30],iconAnchor:[15,30]})}).bindPopup(`<div class="pop"><b>いちばん有力な所の真ん中</b><a href="${l.sv}" target="_blank" rel="noopener">ストリートビューで見る</a><a href="${l.gm}" target="_blank" rel="noopener">Googleマップで開く</a></div>`).addTo(map);
+ const w=Math.round(r.span[0]/10)*10,h=Math.round(r.span[1]/10)*10;
+ res.style.display='block';
+ if(r.max===r.total){$('resBig').textContent=`${r.total}個の手がかりが全部重なる範囲は、だいたい 東西${w}m × 南北${h}m`;
+  $('resSub').textContent=r.area<15000?'航空写真で、道路の向きや敷地の形が合う家を探してみてください。':'まだ広めです。施設を足すか、間取りの向き・道路の向きで絞ってみてください。'}
+ else{$('resBig').textContent=`全部重なる所はなし。いちばん多くて ${r.max} / ${r.total} 個（濃いオレンジ）`;
+  $('resSub').textContent=r.worst?`「${r.worst.name}」の位置がずれているかもしれません。候補を変えるか、地図で置き直してみてください（または「位置のゆとり」を広げる）。`:'「位置のゆとり」を広げてみてください。'}
+ $('resLinks').innerHTML=`<a href="${l.sv}" target="_blank" rel="noopener">ストリートビュー</a><a class="alt" href="${l.gm}" target="_blank" rel="noopener">Googleマップ</a><button class="btn" type="button" id="toPhoto">航空写真にする</button>`;
+ $('toPhoto').onclick=()=>{Object.values(base).forEach(b=>map.removeLayer(b));base['航空写真'].addTo(map);map.fitBounds(r.fit,{padding:[40,40],maxZoom:19})};
+ if(fit)map.fitBounds(r.max===r.total?r.fit:r.bounds,{padding:[30,30],maxZoom:18});
+}
+
+/* ---------- 施設リスト ---------- */
+let placing=null;
+function fmt(it){const a=[];if(it.m!=null)a.push(it.m>=1000?(it.m/1000).toFixed(2)+'km':it.m+'m');if(it.min!=null)a.push('徒歩'+it.min+'分');return a.join('・')}
+function renderFacs(force){
+ const p=P(),el=$('facs');if(!force&&el.querySelector('.coord.show'))return;
+ if(!p.items.length){el.innerHTML='<p class="hint">まだありません。上に貼り付けてください。</p>';return}
+ el.innerHTML=p.items.map((it,ix)=>{
+  const st=it.lat==null?(it.tried?'<span class="ng">見つからない → 地図で置くか座標を入れてください</span>':'まだ探していません'):`<span class="ok">✓ ${esc(it.manual?'手で置いた位置':(it.cands&&it.cands[it.ci||0]?it.cands[it.ci||0].label:'位置あり'))}</span>`;
+  const more=it.cands&&it.cands.length>1?`<button class="btn sm" data-a="next" data-i="${ix}" type="button">別の候補 ${(it.ci||0)+1}/${it.cands.length}</button>`:'';
+  return `<div class="fac${it.on===false?' off':''}"><div class="nm"><input type="checkbox" data-a="on" data-i="${ix}" ${it.on===false?'':'checked'} aria-label="使う"><span>${esc(it.name)}</span></div>
+  <div class="meta">${esc(it.cat?it.cat+'｜':'')}${esc(fmt(it))}<br>${st}</div>
+  <div class="row acts">${more}<button class="btn sm" data-a="place" data-i="${ix}" type="button">地図で置く</button><button class="btn sm" data-a="coord" data-i="${ix}" type="button">座標を入れる</button><a class="btn sm" style="display:inline-flex;align-items:center;text-decoration:none" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(it.name+' '+(p.area||''))}" target="_blank" rel="noopener">Gマップで確認</a><button class="btn sm" data-a="del" data-i="${ix}" type="button">消す</button></div>
+  <div class="coord" id="co${ix}"><input type="text" placeholder="34.7712, 135.3245 やGoogleマップのURL" data-c="${ix}"><button class="btn sm" data-a="setc" data-i="${ix}" type="button">決定</button></div></div>`}).join('');
+}
+$('facs').addEventListener('click',e=>{
+ const b=e.target.closest('[data-a]');if(!b)return;const p=P(),ix=+b.dataset.i,it=p.items[ix];
+ const a=b.dataset.a;
+ if(a==='on'){it.on=b.checked}
+ else if(a==='next'){it.ci=((it.ci||0)+1)%it.cands.length;const c=it.cands[it.ci];it.lat=c.lat;it.lng=c.lng;it.manual=false;map.panTo([c.lat,c.lng])}
+ else if(a==='place'){placing=ix;$('placingTxt').textContent=`「${it.name.slice(0,12)}」の場所をタップ`;$('placing').style.display='block';window.scrollTo({top:0,behavior:'smooth'});return}
+ else if(a==='coord'){$('co'+ix).classList.toggle('show');return}
+ else if(a==='setc'){const v=z2h(document.querySelector(`[data-c="${ix}"]`).value);const m=v.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{2,3}\.\d+)/)||v.match(/[?&](?:q|query|ll)=(-?\d{1,2}\.\d+),\s*(-?\d{2,3}\.\d+)/)||v.match(/@?(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{2,3}\.\d+)/);
+  if(!m){status(/goo\.gl|app\.goo/.test(v)?'共有用の短いURLからは座標が読めません。Googleマップでピンを長押しすると出る「34.77…, 135.32…」の数字をコピーして入れてください。':'座標が読めませんでした。「34.7712, 135.3245」の形で入れてください。');return}it.lat=+m[1];it.lng=+m[2];it.manual=true}
+ else if(a==='del'){(p.deleted=p.deleted||[]).push(it.name.replace(/\s/g,''));p.items.splice(ix,1)}
+ else return;
+ persist();renderFacs(true);draw(false);
+});
+$('placingCancel').onclick=()=>{placing=null;$('placing').style.display='none'};
+
+function tapInfo(ll){
+ const p=P();let msg='';
+ if(last){const s=p.set,ok=[],ng=[];for(const it of p.items){if(it.on===false||it.lat==null)continue;const d=distM(ll,it),rg=ring(it,s);(d<=rg.outer&&d>=rg.inner?ok:ng).push(`${esc(it.name.slice(0,10))}（直線${Math.round(d)}m）`)}
+  msg=`<br>当てはまる ${ok.length}個${ng.length?'<br><small>外れる：'+ng.join('、')+'</small>':''}`}
+ const l=links(ll.lat,ll.lng);
+ L.popup().setLatLng(ll).setContent(`<div class="pop"><b>ここ</b>${msg}<a href="${l.sv}" target="_blank" rel="noopener">ストリートビューで見る</a><a href="${l.gm}" target="_blank" rel="noopener">Googleマップで開く</a></div>`).openOn(map);
+}
+map.on('click',e=>{
+ if(placing!=null){const it=P().items[placing];if(it){it.lat=e.latlng.lat;it.lng=e.latlng.lng;it.manual=true;it.cands=null}placing=null;$('placing').style.display='none';persist();renderFacs();draw(false);return}
+ tapInfo(e.latlng);
+});
+map.on('contextmenu',e=>tapInfo(e.latlng));
+
+/* ---------- 実行 ---------- */
+let busy=false;
+async function locateAll(){
+ const p=P();busy=true;$('go').disabled=true;
+ try{
+  let c=null;const area=p.area.trim();
+  if(!area){p.areaGeo=null}
+  else if(!p.areaGeo||p.areaGeo.q!==area){
+   if(p.areaGeo)p.items.forEach(i=>{if(!i.manual){i.lat=i.lng=null;i.cands=null;i.tried=false}});
+   status('地区を探しています…');
+   try{const a=await findArea(area);p.areaGeo=a?{...a,q:area}:null;if(!a)status('地区が見つかりませんでした。施設だけで探します。')}
+   catch(err){p.areaGeo=null;status('地区を探せませんでした（'+err.message+'）。施設だけで探します。');if(err.stop){draw(true);return}}
+  }
+  if(p.areaGeo){c={lat:p.areaGeo.lat,lng:p.areaGeo.lng};map.setView([c.lat,c.lng],15);status('地区：'+p.areaGeo.label)}
+  if(!c){const ce=map.getCenter();c={lat:ce.lat,lng:ce.lng};if(map.getZoom()<13)status('地区を入れると、施設がずっと見つかりやすくなります。')}
+  const done=new Set();let n=0,found=0,stopped=false,it;
+  while(!stopped&&(it=p.items.find(i=>i.lat==null&&!i.manual&&!done.has(i)))){
+   done.add(it);n++;status(`施設を探しています… ${n}「${it.name.slice(0,14)}」`);
+   try{const cs=await findPlace(it,c);it.tried=true;if(cs.length){it.cands=cs;it.ci=0;it.lat=cs[0].lat;it.lng=cs[0].lng;found++}}
+   catch(err){if(err.stop){stopped=true;status('検索サービスが混み合っています。1〜2分おいて、もう一度ボタンを押してください。')}else{it.tried=true;status('検索サービスにつながりません（'+err.message+'）。')}}
+   renderFacs();persist();
+  }
+  const miss=p.items.filter(i=>i.lat==null).length;
+  if(!stopped)status(n?`${found}/${n}件の位置が見つかりました。${miss?'見つからない施設は「地図で置く」で足せます。':''}点が違う場所にあれば「別の候補」か「地図で置く」で直してください。`:'重ね直しました。');
+  draw(true);
+ }finally{busy=false;$('go').disabled=false;persist()}
+}
+$('go').onclick=()=>{
+ if(busy)return;const p=P(),txt=$('raw').value;
+ const got=parseText(txt);
+ const key=i=>i.name.replace(/\s/g,'');
+ const del=p.deleted||[];
+ for(const g of got){if(del.includes(key(g)))continue;const ex=p.items.find(i=>key(i)===key(g));if(ex){ex.m=g.m??ex.m;ex.min=g.min??ex.min}else p.items.push({...g,on:true,lat:null,lng:null})}
+ if(!p.items.length){status('読み取れる行がありませんでした。「○○まで194m(徒歩3分)」のような形を探しています。');return}
+ status(got.length?`${got.length}件を読み取りました。`:'');renderFacs();locateAll();
+};
+$('addBtn').onclick=()=>{
+ const n=$('addName').value.trim(),m=parseInt(z2h($('addM').value)),mn=parseInt(z2h($('addMin').value));
+ if(!n||(isNaN(m)&&isNaN(mn))){status('施設名と、距離か徒歩分のどちらかを入れてください。');return}
+ const pp=P();if(pp.deleted)pp.deleted=pp.deleted.filter(d=>d!==n.replace(/\s/g,''));pp.items.push({name:n,cat:'',m:isNaN(m)?null:m,min:isNaN(mn)?null:mn,on:true,lat:null,lng:null});
+ $('addName').value=$('addM').value=$('addMin').value='';renderFacs();if(!busy)locateAll();
+};
+
+/* ---------- 設定・物件の切り替え ---------- */
+function syncSet(){const s=P().set;document.querySelectorAll('#kind button').forEach(b=>b.classList.toggle('on',b.dataset.v===s.kind));$('k').value=s.k;$('kOut').textContent='×'+(+s.k).toFixed(2);$('slack').value=s.slack;$('slackOut').textContent='±'+s.slack+'m';$('k').disabled=s.kind==='line'}
+$('kind').onclick=e=>{const b=e.target.closest('button');if(!b)return;P().set.kind=b.dataset.v;syncSet();persist();draw(false)};
+let drT;const redraw=()=>{clearTimeout(drT);drT=setTimeout(()=>draw(false),120)};
+$('k').oninput=e=>{P().set.k=+e.target.value;syncSet();persist();redraw()};
+$('slack').oninput=e=>{P().set.slack=+e.target.value;syncSet();persist();redraw()};
+const bind=(id,f)=>{$(id).addEventListener('input',e=>{P()[f]=e.target.value;persist();if(f==='name')renderSel();if(f==='url')renderUrl()})};
+bind('pName','name');bind('pArea','area');bind('pUrl','url');bind('raw','raw');bind('notes','notes');
+function renderUrl(){const u=P().url.trim();$('urlLink').innerHTML=/^https?:\/\//.test(u)?`<a href="${esc(u)}" target="_blank" rel="noopener">物件ページを開く</a>`:''}
+function renderSel(){$('propSel').innerHTML=store.props.map(p=>`<option value="${esc(p.id)}"${p.id===store.cur?' selected':''}>${esc(p.name||'名前なしの物件')}</option>`).join('')+'<option value="__del">この物件を消す…</option>'}
+function show(){const p=P();$('pName').value=p.name;$('pArea').value=p.area;$('pUrl').value=p.url;$('raw').value=p.raw;$('notes').value=p.notes;renderSel();renderUrl();renderFacs();syncSet();status('');draw(true)}
+let delArm=false;
+$('propSel').onchange=e=>{
+ const v=e.target.value;
+ if(v==='__del'){if(!delArm){delArm=true;status('もう一度「この物件を消す…」を選ぶと消えます。');renderSel();return}
+  delArm=false;store.props=store.props.filter(p=>p.id!==store.cur);if(!store.props.length)store.props.push(newProp());store.cur=store.props[0].id}
+ else{delArm=false;store.cur=v}
+ persist();show();
+};
+$('newProp').onclick=()=>{const n=newProp();store.props.unshift(n);store.cur=n.id;persist();show();$('pName').focus()};
+show();
+}
+</script>
+</body>
+</html>
