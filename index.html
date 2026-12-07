@@ -30,6 +30,13 @@ button,input,textarea,select{font:inherit;color:inherit}
 #map{position:absolute;inset:0;background:var(--soft)}
 #legend{position:absolute;left:8px;bottom:8px;z-index:500;background:var(--panel);border-radius:10px;padding:5px 9px;font-size:13px;box-shadow:0 2px 10px #0002;display:flex;gap:10px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 16px)}
 #legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-1px;background:var(--hot)}
+#fixbar{position:absolute;left:8px;right:8px;bottom:8px;z-index:650;background:var(--panel);border-radius:14px;box-shadow:0 4px 18px #0004;padding:10px 12px;display:none;font-size:14px;max-height:calc(100% - 16px);overflow:auto}
+#fixbar.show{display:block}#mapwrap.fixing #legend{display:none}
+@media(max-width:899px){#app.fixing{grid-template-rows:64vh auto;grid-template-rows:64svh auto}}
+#fixbar .t{font-weight:700;font-size:16px;line-height:1.35;padding-right:40px}
+#fixbar .x{position:absolute;top:4px;right:4px;width:40px;height:40px;border:0;background:none;font-size:22px;cursor:pointer}
+.warn{color:#c25e00}.bad{color:var(--hot)}.ok{color:#1a7f37}
+.fac.sel{background:var(--soft);border-radius:10px;padding-inline:8px}
 #placing{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:600;background:var(--hot);color:#fff;border-radius:999px;padding:8px 16px;font-size:14px;font-weight:700;display:none;box-shadow:0 2px 12px #0003;white-space:nowrap}
 #placing button{background:#fff3;border:0;border-radius:999px;color:#fff;padding:2px 10px;margin-left:8px}
 #panel{padding:14px max(14px,env(safe-area-inset-left)) calc(40px + env(safe-area-inset-bottom));max-width:560px;width:100%;margin:0 auto}
@@ -88,7 +95,8 @@ ul.tips li{margin:4px 0}
 </style>
 <div id="app">
  <div id="mapwrap"><div id="map"></div>
-  <div id="legend"><span><i></i>いちばんありそう</span><span><i style="opacity:.35"></i>ありうる</span><span>●施設</span></div>
+  <div id="legend"><span><i></i>いちばんありそう</span><span><i style="opacity:.35"></i>ありうる</span><span>●施設</span><span><b class="warn">●</b><b class="bad">●</b>要確認</span></div>
+  <div id="fixbar" role="region" aria-label="施設を直す"></div>
   <div id="placing"><span id="placingTxt"></span><button id="placingCancel" type="button">やめる</button></div>
  </div>
  <aside id="panel">
@@ -122,7 +130,7 @@ ul.tips li{margin:4px 0}
 
   <details class="card" id="facBox">
    <summary>施設の一覧と直し方 <small id="facSum"></small></summary>
-   <p class="hint">黒い点の場所が違う施設は、「別の候補」「地図で置く」で直すか、チェックを外すと計算から外れます。</p>
+   <p class="hint">「地図で見る・直す」を押すと、地図でその施設が赤い丸で示され、直し方のボタンが出ます。チェックを外すと計算から外れます。</p>
    <div id="facs"></div>
    <div class="add"><input type="text" id="addName" placeholder="施設を足す"><input type="text" id="addM" inputmode="numeric" placeholder="距離m"><input type="text" id="addMin" inputmode="numeric" placeholder="徒歩分"></div>
    <div class="row" style="margin-top:8px"><button class="btn sm" id="addBtn" type="button">追加して探す</button><button class="btn sm" id="reset" type="button">全部消して読み直す</button></div>
@@ -234,7 +242,7 @@ function lcs(a,b){let m=0;const p=new Array(b.length+1).fill(0);for(let i=1;i<=a
 let poiMem={};
 async function overpassAll(c,r){
  const key=c.lat.toFixed(3)+','+c.lng.toFixed(3)+','+r;if(poiMem[key])return poiMem[key];
- const q=`[out:json][timeout:25];nwr(around:${r},${c.lat.toFixed(6)},${c.lng.toFixed(6)})["name"][!"highway"][!"building:part"];out center tags qt;`;
+ const q=`[out:json][timeout:25];nwr(around:${r},${c.lat.toFixed(6)},${c.lng.toFixed(6)})["name"][!"highway"][!"building:part"][!"place"][!"boundary"];out center tags qt;`;
  let j=null,err;
  for(const ep of['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter']){
   try{const res=await fetch(ep+'?data='+encodeURIComponent(q));if(res.ok){j=await res.json();break}err=new Error('地図データ '+res.status)}catch(e){err=e}
@@ -254,7 +262,7 @@ function matchPoi(name,pois,c){
    else if(k.length>=3&&(k.includes(q)||(q.includes(k)&&k.length>=q.length*.75)))sc=60+35*Math.min(q.length,k.length)/Math.max(q.length,k.length);
    else{const l=lcs(q,k);if(l>=4)sc=70*l/Math.max(q.length,k.length)}
    if(sc>best)best=sc}
-  if(best>=45)scored.push({lat:p.lat,lng:p.lng,label:p.label,sc:best,d:distM(p,c)})}
+  if(best>=45)scored.push({lat:p.lat,lng:p.lng,label:p.label,sc:Math.round(best),d:distM(p,c)})}
  scored.sort((a,b)=>b.sc-a.sc||a.d-b.d);
  return scored.slice(0,5);
 }
@@ -271,7 +279,7 @@ async function googleFind(name,c,area){
  if(gBad)throw new Error('キーが使えません');
  await withTO(loadGoogle(gKey()),10000);const{Place}=await withTO(google.maps.importLibrary('places'),10000);
  const{places}=await withTO(Place.searchByText({textQuery:name,fields:['displayName','location','formattedAddress'],locationBias:{center:{lat:c.lat,lng:c.lng},radius:3000},maxResultCount:5,language:'ja',region:'jp'}),10000);
- return (places||[]).map(p=>({lat:p.location.lat(),lng:p.location.lng(),label:(p.displayName||'')+' / '+String(p.formattedAddress||'').replace(/^日本、?〒?[\d-]*\s*/,'')})).filter(r=>distM(r,c)<6000);
+ return (places||[]).map(p=>({lat:p.location.lat(),lng:p.location.lng(),sc:100,label:(p.displayName||'')+' / '+String(p.formattedAddress||'').replace(/^日本、?〒?[\d-]*\s*/,'')})).filter(r=>distM(r,c)<6000);
 }
 async function findPlace(it,c,getPois){
  let cands=[];
@@ -284,7 +292,7 @@ async function findPlace(it,c,getPois){
  const vb=box(c,4500);
  for(const q of variants(it.name).slice(0,3)){
   const res=await cached('n|'+q+'|'+vb,()=>nom({q,limit:5,viewbox:vb,bounded:1}));
-  cands=res.map(r=>({lat:+r.lat,lng:+r.lon,label:r.display_name.split(',').slice(0,3).join(' ')}));
+  cands=res.map(r=>({lat:+r.lat,lng:+r.lon,sc:60,label:r.display_name.split(',').slice(0,3).join(' ')}));
   if(cands.length)break;
  }
  cands.sort((a,b)=>distM(a,c)-distM(b,c));
@@ -369,70 +377,115 @@ function compute(p){
  const misfit=cands.length?cons.filter(c=>distM(cands[0].ctr,c.i)>c.R).map(c=>c.i):[];
  return{lvl,nx,ny,bounds:[[N-ny*cell/mlat,W],[N,W+nx*cell/mlng]],max,total,cons,cands,misfit};
 }
+/* ---------- 施設の状態（確かめたほうがいいもの） ---------- */
+let sel=null,placing=null;
+const ST={none:['地図で見つからない','bad'],far:['広告の距離と合わない','bad'],fuzzy:['名前が一部だけ一致（別の場所かも）','warn'],ok:['OK','ok'],off:['計算から外しています','']};
+function facState(it){if(it.on===false)return'off';if(it.lat==null)return'none';if(last&&last.misfit.includes(it))return'far';if(!it.manual&&!it.sure&&it.sc!=null&&it.sc<100)return'fuzzy';return'ok'}
+const isProb=it=>['none','far','fuzzy'].includes(facState(it));
+const COL={ok:'#1c1b1a',fuzzy:'#f08c00',far:'#d62839',off:'#999'};
+function fmt(it){const a=[];if(it.m!=null)a.push(it.m>=1000?(it.m/1000).toFixed(2)+'km':it.m+'m');if(it.min!=null)a.push('徒歩'+it.min+'分');return a.join('・')}
+const curLabel=it=>it.manual?'手で置いた場所':(it.cands&&it.cands[it.ci||0]?it.cands[it.ci||0].label:'');
+
 function draw(fit){
  const p=P();lyrFac.clearLayers();lyrArea.clearLayers();lyrCand.clearLayers();if(heat){map.removeLayer(heat);heat=null}
  if(p.areaGeo&&p.areaGeo.geo)L.geoJSON(p.areaGeo.geo,{style:{color:'#555',weight:2,dashArray:'6 6',fill:false},interactive:false}).addTo(lyrArea);
- for(const it of p.items){if(it.lat==null)continue;const off=it.on===false;
-  L.circleMarker([it.lat,it.lng],{radius:5,color:'#fff',weight:2,fillColor:off?'#999':'#1c1b1a',fillOpacity:1}).bindTooltip(`${esc(it.name.slice(0,16))}<br>${esc(fmt(it))}`,{direction:'top',className:'lbl',offset:[0,-4]}).addTo(lyrFac)}
- const r=compute(p);last=r;renderResult(r);
- if(!r)return;
- const cv=document.createElement('canvas');cv.width=r.nx;cv.height=r.ny;const ctx=cv.getContext('2d'),img=ctx.createImageData(r.nx,r.ny);
- for(let i=0;i<r.lvl.length;i++){if(r.lvl[i]===2)img.data.set([214,40,57,165],i*4);else if(r.lvl[i]===1)img.data.set([214,40,57,55],i*4)}
- ctx.putImageData(img,0,0);
- heat=L.imageOverlay(cv.toDataURL(),r.bounds,{interactive:false}).addTo(map);
- r.cands.forEach((c,i)=>L.marker([c.ctr.lat,c.ctr.lng],{icon:L.divIcon({className:'',html:`<div class="cmk">${i+1}</div>`,iconSize:[30,30],iconAnchor:[15,15]}),keyboard:false}).on('click',()=>goCand(i)).addTo(lyrCand));
- if(fit&&r.cands.length){const b=L.latLngBounds(r.cands[0].bounds);r.cands.forEach(c=>b.extend(c.bounds));map.fitBounds(b,{padding:[40,40],maxZoom:17})}
+ const r=compute(p);last=r;
+ if(r){
+  const cv=document.createElement('canvas');cv.width=r.nx;cv.height=r.ny;const ctx=cv.getContext('2d'),img=ctx.createImageData(r.nx,r.ny);
+  for(let i=0;i<r.lvl.length;i++){if(r.lvl[i]===2)img.data.set([214,40,57,165],i*4);else if(r.lvl[i]===1)img.data.set([214,40,57,55],i*4)}
+  ctx.putImageData(img,0,0);
+  heat=L.imageOverlay(cv.toDataURL(),r.bounds,{interactive:false}).addTo(map);
+  r.cands.forEach((c,i)=>L.marker([c.ctr.lat,c.ctr.lng],{icon:L.divIcon({className:'',html:`<div class="cmk">${i+1}</div>`,iconSize:[30,30],iconAnchor:[15,15]}),keyboard:false}).on('click',()=>goCand(i)).addTo(lyrCand));
+ }
+ p.items.forEach((it,ix)=>{if(it.lat==null)return;const st=facState(it),on=ix===sel;
+  const mk=L.circleMarker([it.lat,it.lng],{radius:on?10:(st==='ok'||st==='off'?6:8),color:on?'#d62839':'#fff',weight:on?4:2,fillColor:COL[st]||'#1c1b1a',fillOpacity:1}).addTo(lyrFac);
+  if(on||st==='far'||st==='fuzzy')mk.bindTooltip(esc(it.name.slice(0,12)),{permanent:true,direction:'top',className:'lbl',offset:[0,-8]});
+  mk.on('click',ev=>{L.DomEvent.stopPropagation(ev);if(placing!=null)return;selectFac(ix,false)});
+  if(on&&st!=='off'&&roadOf(it))L.circle([it.lat,it.lng],{radius:roadOf(it)+(p.set.slack??60),color:'#d62839',weight:2,dashArray:'6 6',fill:false,interactive:false}).addTo(lyrFac);
+ });
+ renderResult(r);renderFacs();if(sel!=null)renderFix();
+ if(fit&&r&&r.cands.length){const b=L.latLngBounds(r.cands[0].bounds);r.cands.forEach(c=>b.extend(c.bounds));map.fitBounds(b,{padding:[40,40],maxZoom:17})}
 }
-function goCand(i){const c=last&&last.cands[i];if(!c)return;setBase('航空写真');map.fitBounds(c.bounds,{padding:[30,30],maxZoom:19});window.scrollTo({top:0,behavior:'smooth'})}
+function goCand(i){const c=last&&last.cands[i];if(!c)return;closeFix();setBase('航空写真');map.fitBounds(c.bounds,{padding:[30,30],maxZoom:19});window.scrollTo({top:0,behavior:'smooth'})}
 function renderResult(r){
  const box=$('result'),p=P();
  if(!r){box.style.display='none';return}
  box.style.display='block';
  const placed=p.items.filter(i=>i.lat!=null).length;
- if(!r.cands.length){$('resBig').textContent='しぼり込めませんでした';$('resSub').textContent='「しぼり方の設定」で距離のゆとりを広げるか、施設の点の場所を直してください。';$('cands').innerHTML='';}
+ if(!r.cands.length){$('resBig').textContent='しぼり込めませんでした';$('resSub').textContent='「しぼり方の設定」で距離のゆとりを広げるか、施設の点の場所を直してください。';$('cands').innerHTML=''}
  else{
   $('resBig').textContent='家は、地図の濃い赤のどこかにありそうです';
   $('resSub').textContent=`地図に置けた施設 ${placed}/${p.items.length}件から計算。番号の順に見ていくのがおすすめです。`;
   $('cands').innerHTML=r.cands.map((c,i)=>`<button class="btn ${i?'':'hot'}" type="button" data-c="${i}"><b>${i+1}</b><span>候補${i+1}を航空写真で見る<small style="display:block;font-weight:500">広さ 約${Math.round(c.w/10)*10}m×${Math.round(c.h/10)*10}m</small></span></button>`).join('');
  }
- const mf=$('misfit');
- if(r.misfit.length){mf.style.display='block';mf.innerHTML=`<b>距離が合わない施設</b>：候補1から見ると、広告の距離より遠くにあります。地図の点が別の場所かもしれません。<div class="row">${r.misfit.map(it=>`<button class="btn sm" type="button" data-off="${P().items.indexOf(it)}">「${esc(it.name.slice(0,14))}」を外す</button>`).join('')}</div>`}
+ const probs=p.items.filter(isProb),mf=$('misfit');
+ if(probs.length){mf.style.display='block';const far=probs.filter(i=>facState(i)==='far').length,fz=probs.filter(i=>facState(i)==='fuzzy').length,no=probs.filter(i=>facState(i)==='none').length;
+  mf.innerHTML=`<b>場所を確かめたほうがいい施設が ${probs.length}件</b><br>${[far?`<span class="bad">●</span>広告の距離と合わない ${far}件`:'',fz?`<span class="warn">●</span>名前が一部だけ一致 ${fz}件`:'',no?`見つからない ${no}件`:''].filter(Boolean).join('　')}<br>点の場所がずれていると、候補もずれます。合わない施設を直すか外すと、候補がしぼれます。<div class="row"><button class="btn sm hot" type="button" id="probGo">1件ずつ確かめる</button></div>`;
+  $('probGo').onclick=()=>{const i=p.items.findIndex(isProb);if(i>=0)selectFac(i,true)}}
  else mf.style.display='none';
 }
 $('cands').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(b)goCand(+b.dataset.c)});
-$('misfit').addEventListener('click',e=>{const b=e.target.closest('[data-off]');if(!b)return;const it=P().items[+b.dataset.off];if(it){it.on=false;persist();renderFacs(true);draw(true)}});
+
+/* ---------- 施設を直す（地図の下のパネル） ---------- */
+function selectFac(ix,fromList){
+ const it=P().items[ix];if(!it){closeFix();return}
+ sel=ix;$('mapwrap').classList.add('fixing');$('app').classList.add('fixing');map.invalidateSize();
+ if(fromList)window.scrollTo({top:0,behavior:'smooth'});
+ draw(false);
+ if(it.lat!=null){map.setView([it.lat,it.lng],Math.max(map.getZoom(),15),{animate:false});map.panBy([0,$('fixbar').offsetHeight/2],{animate:false})}
+}
+function closeFix(){sel=null;placing=null;$('placing').style.display='none';$('mapwrap').classList.remove('fixing');$('app').classList.remove('fixing');map.invalidateSize();$('fixbar').classList.remove('show');draw(false)}
+function renderFix(){
+ const p=P(),it=p.items[sel];if(!it){$('fixbar').classList.remove('show');return}
+ const st=facState(it),[stTxt,stCls]=ST[st];
+ const probs=p.items.map((x,i)=>i).filter(i=>i!==sel&&isProb(p.items[i]));
+ const nextP=probs.find(i=>i>sel)??probs[0];
+ const n=it.cands?it.cands.length:0;
+ $('fixbar').innerHTML=`<button class="x" type="button" data-f="close" aria-label="閉じる">×</button>
+ <div class="t">${esc(it.name)}</div>
+ <div class="hint" style="margin:2px 0 0">広告：${esc(fmt(it))}　${it.lat!=null?'今の点：'+esc(curLabel(it)||'—'):''}</div>
+ <div class="${stCls}" style="font-weight:700;margin-top:2px">${st==='ok'?'✓ OK':esc(stTxt)}</div>
+ <div class="row" style="margin-top:8px">
+  <button class="btn sm hot" type="button" data-f="place">正しい場所をタップして置く</button>
+  ${n>1?`<button class="btn sm" type="button" data-f="next">別の候補へ（${(it.ci||0)+1}/${n}）</button>`:''}
+  ${st==='fuzzy'?'<button class="btn sm" type="button" data-f="sure">この場所で合ってる</button>':''}
+  <a class="btn sm" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(it.name+' '+(p.area||''))}" target="_blank" rel="noopener">Gマップで場所を見る</a>
+  <button class="btn sm" type="button" data-f="toggle">${it.on===false?'計算に戻す':'計算から外す'}</button>
+  ${nextP!=null?'<button class="btn sm" type="button" data-f="nextp">次の要確認 →</button>':''}
+ </div>`;
+ $('fixbar').classList.add('show');
+ document.querySelectorAll('.fac').forEach(el=>el.classList.toggle('sel',+el.dataset.i===sel));
+}
+$('fixbar').addEventListener('click',e=>{
+ const b=e.target.closest('[data-f]');if(!b)return;const p=P(),it=p.items[sel];if(!it)return;const f=b.dataset.f;
+ if(f==='close'){closeFix();return}
+ if(f==='place'){placing=sel;$('placingTxt').textContent=`「${it.name.slice(0,10)}」の正しい場所をタップ`;$('placing').style.display='block';$('fixbar').classList.remove('show');return}
+ if(f==='next'){it.ci=((it.ci||0)+1)%it.cands.length;const c=it.cands[it.ci];it.lat=c.lat;it.lng=c.lng;it.sc=c.sc??100;it.manual=false;it.sure=false;map.setView([c.lat,c.lng],Math.max(map.getZoom(),15))}
+ if(f==='sure')it.sure=true;
+ if(f==='toggle')it.on=it.on===false;
+ if(f==='nextp'){const probs=p.items.map((x,i)=>i).filter(i=>i!==sel&&isProb(p.items[i]));const nx=probs.find(i=>i>sel)??probs[0];if(nx!=null){selectFac(nx,false);return}}
+ persist();draw(false);
+});
+$('placingCancel').onclick=()=>{placing=null;$('placing').style.display='none';if(sel!=null)renderFix()};
 
 /* ---------- 施設リスト ---------- */
-let placing=null;
-function fmt(it){const a=[];if(it.m!=null)a.push(it.m>=1000?(it.m/1000).toFixed(2)+'km':it.m+'m');if(it.min!=null)a.push('徒歩'+it.min+'分');return a.join('・')}
 function renderFacs(force){
- const p=P(),el=$('facs');if(!force&&el.querySelector('.coord.show'))return;
- const ng=p.items.filter(i=>i.lat==null).length;
- $('facSum').textContent=p.items.length?`（${p.items.length}件${ng?'・見つからない '+ng+'件':''}）`:'';
+ const p=P(),el=$('facs');
+ const probs=p.items.filter(isProb).length;
+ $('facSum').textContent=p.items.length?`（${p.items.length}件${probs?'・要確認 '+probs+'件':''}）`:'';
  if(!p.items.length){el.innerHTML='<p class="hint">まだありません。</p>';return}
- const order=p.items.map((it,ix)=>({it,ix})).sort((a,b)=>(a.it.lat==null?0:1)-(b.it.lat==null?0:1));
- el.innerHTML=order.map(({it,ix})=>{
-  const st=it.lat==null?(it.tried?'<span class="ng">地図で見つからない</span>':'まだ探していません'):`<span class="ok">✓ ${esc(it.manual?'手で置いた位置':(it.cands&&it.cands[it.ci||0]?it.cands[it.ci||0].label:'位置あり'))}</span>`;
-  const more=it.cands&&it.cands.length>1?`<button class="btn sm" data-a="next" data-i="${ix}" type="button">別の候補 ${(it.ci||0)+1}/${it.cands.length}</button>`:'';
-  return `<div class="fac${it.on===false?' off':''}"><div class="nm"><input type="checkbox" data-a="on" data-i="${ix}" ${it.on===false?'':'checked'} aria-label="計算に使う"><span>${esc(it.name)}</span></div>
-  <div class="meta">${esc(fmt(it))}<br>${st}</div>
-  <div class="row acts">${more}<button class="btn sm" data-a="place" data-i="${ix}" type="button">地図で置く</button><button class="btn sm" data-a="coord" data-i="${ix}" type="button">座標を入れる</button><a class="btn sm" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(it.name+' '+(p.area||''))}" target="_blank" rel="noopener">Gマップで確認</a><button class="btn sm" data-a="del" data-i="${ix}" type="button">消す</button></div>
-  <div class="coord" id="co${ix}"><input type="text" placeholder="34.7712, 135.3245" data-c="${ix}"><button class="btn sm" data-a="setc" data-i="${ix}" type="button">決定</button></div></div>`}).join('');
+ const rank={none:0,far:1,fuzzy:2,ok:3,off:4};
+ const order=p.items.map((it,ix)=>({it,ix,st:facState(it)})).sort((a,b)=>rank[a.st]-rank[b.st]);
+ el.innerHTML=order.map(({it,ix,st})=>{const[t,c]=ST[st];
+  return `<div class="fac${it.on===false?' off':''}${ix===sel?' sel':''}" data-i="${ix}"><div class="nm"><input type="checkbox" data-a="on" data-i="${ix}" ${it.on===false?'':'checked'} aria-label="計算に使う"><span>${esc(it.name)}</span></div>
+  <div class="meta">${esc(fmt(it))}　<span class="${c}">${st==='ok'?'✓ '+esc(curLabel(it).slice(0,20)):esc(t)}</span></div>
+  <div class="row acts"><button class="btn sm${st!=='ok'&&st!=='off'?' hot':''}" data-a="sel" data-i="${ix}" type="button">地図で見る・直す</button></div></div>`}).join('');
 }
 $('facs').addEventListener('click',e=>{
  const b=e.target.closest('[data-a]');if(!b)return;const p=P(),ix=+b.dataset.i,it=p.items[ix];if(!it)return;
- const a=b.dataset.a;
- if(a==='on'){it.on=b.checked}
- else if(a==='next'){it.ci=((it.ci||0)+1)%it.cands.length;const c=it.cands[it.ci];it.lat=c.lat;it.lng=c.lng;it.manual=false;map.panTo([c.lat,c.lng])}
- else if(a==='place'){placing=ix;$('placingTxt').textContent=`「${it.name.slice(0,12)}」の場所をタップ`;$('placing').style.display='block';window.scrollTo({top:0,behavior:'smooth'});return}
- else if(a==='coord'){$('co'+ix).classList.toggle('show');return}
- else if(a==='setc'){const v=z2h(document.querySelector(`[data-c="${ix}"]`).value);const m=v.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{2,3}\.\d+)/)||v.match(/[?&](?:q|query|ll)=(-?\d{1,2}\.\d+),\s*(-?\d{2,3}\.\d+)/)||v.match(/@?(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{2,3}\.\d+)/);
-  if(!m){status(/goo\.gl|app\.goo/.test(v)?'共有用の短いURLからは座標が読めません。Googleマップでピンを長押しすると出る「34.77…, 135.32…」の数字をコピーして入れてください。':'座標が読めませんでした。「34.7712, 135.3245」の形で入れてください。');return}it.lat=+m[1];it.lng=+m[2];it.manual=true}
- else if(a==='del'){(p.deleted=p.deleted||[]).push(it.name.replace(/\s/g,''));p.items.splice(ix,1)}
- else return;
- persist();renderFacs(true);draw(false);
+ if(b.dataset.a==='on'){it.on=b.checked;persist();draw(false)}
+ else if(b.dataset.a==='sel')selectFac(ix,true);
 });
-$('placingCancel').onclick=()=>{placing=null;$('placing').style.display='none'};
 
 function tapInfo(ll){
  const p=P(),s=p.set.slack??60;let ok=0,all=0;
@@ -441,7 +494,7 @@ function tapInfo(ll){
  L.popup().setLatLng(ll).setContent(`<div class="pop"><b>この場所を見る</b><a href="${l.sv}" target="_blank" rel="noopener">ストリートビューで見る</a><a href="${l.gm}" target="_blank" rel="noopener">Googleマップで開く</a>${all?`<span style="color:#888">広告の距離と合う施設 ${ok}/${all}</span>`:''}</div>`).openOn(map);
 }
 map.on('click',e=>{
- if(placing!=null){const it=P().items[placing];if(it){it.lat=e.latlng.lat;it.lng=e.latlng.lng;it.manual=true;it.cands=null}placing=null;$('placing').style.display='none';persist();renderFacs(true);draw(false);return}
+ if(placing!=null){const ix=placing,it=P().items[ix];if(it){it.lat=e.latlng.lat;it.lng=e.latlng.lng;it.manual=true;it.sc=100;it.on=true}placing=null;$('placing').style.display='none';persist();selectFac(ix,false);status(`「${it?it.name:''}」を置き直しました。`);return}
  tapInfo(e.latlng);
 });
 
@@ -467,7 +520,7 @@ async function locateAll(){
   const done=new Set();let n=0,stopped=false,it;const todo=p.items.filter(i=>i.lat==null&&!i.manual).length;
   while(!stopped&&(it=p.items.find(i=>i.lat==null&&!i.manual&&!done.has(i)))){
    done.add(it);n++;
-   try{const cs=await findPlace(it,c,getPois);status(`施設を地図に置いています… ${n}/${todo}`);it.tried=true;if(cs.length){it.cands=cs;it.ci=0;it.lat=cs[0].lat;it.lng=cs[0].lng}}
+   try{const cs=await findPlace(it,c,getPois);status(`施設を地図に置いています… ${n}/${todo}`);it.tried=true;if(cs.length){it.cands=cs;it.ci=0;it.lat=cs[0].lat;it.lng=cs[0].lng;it.sc=cs[0].sc??100;it.sure=false}}
    catch(err){if(err.stop){stopped=true;status('地図の検索が混み合っています。1〜2分おいて、もう一度ボタンを押してください。')}else{it.tried=true}}
    if(n%5===0){renderFacs();persist()}
   }
@@ -492,7 +545,7 @@ $('addBtn').onclick=()=>{
  const pp=P();if(pp.deleted)pp.deleted=pp.deleted.filter(d=>d!==n.replace(/\s/g,''));pp.items.push({name:n,cat:'',m:isNaN(m)?null:m,min:isNaN(mn)?null:mn,on:true,lat:null,lng:null});
  $('addName').value=$('addM').value=$('addMin').value='';renderFacs(true);if(!busy)locateAll();
 };
-$('reset').onclick=()=>{const p=P();if(busy)return;p.items=[];p.deleted=[];persist();renderFacs(true);draw(false);$('go').click()};
+$('reset').onclick=()=>{const p=P();if(busy)return;sel=null;placing=null;$('fixbar').classList.remove('show');$('mapwrap').classList.remove('fixing');$('app').classList.remove('fixing');p.items=[];p.deleted=[];persist();renderFacs(true);draw(false);$('go').click()};
 
 /* ---------- 設定・物件の切り替え ---------- */
 function syncSet(){const s=P().set;if(s.slack==null)s.slack=60;$('slack').value=s.slack;$('slackOut').textContent='±'+s.slack+'m'}
@@ -501,7 +554,7 @@ const bind=(id,f)=>{$(id).addEventListener('input',e=>{P()[f]=e.target.value;per
 bind('pName','name');bind('pArea','area');bind('pUrl','url');bind('raw','raw');bind('notes','notes');
 function renderUrl(){const u=P().url.trim();$('urlLink').innerHTML=/^https?:\/\//.test(u)?`<a href="${esc(u)}" target="_blank" rel="noopener">物件ページを開く</a>`:''}
 function renderSel(){$('propSel').innerHTML=store.props.map(p=>`<option value="${esc(p.id)}"${p.id===store.cur?' selected':''}>${esc(p.name||'名前なしの物件')}</option>`).join('')+'<option value="__del">この物件を消す…</option>'}
-function show(){const p=P();$('pName').value=p.name;$('pArea').value=p.area;$('pUrl').value=p.url;$('raw').value=p.raw;$('notes').value=p.notes;renderSel();renderUrl();renderFacs(true);syncSet();status('');draw(true)}
+function show(){sel=null;placing=null;$('placing').style.display='none';$('fixbar').classList.remove('show');$('mapwrap').classList.remove('fixing');$('app').classList.remove('fixing');const p=P();$('pName').value=p.name;$('pArea').value=p.area;$('pUrl').value=p.url;$('raw').value=p.raw;$('notes').value=p.notes;renderSel();renderUrl();renderFacs(true);syncSet();status('');draw(true)}
 let delArm=false;
 $('propSel').onchange=e=>{
  const v=e.target.value;
