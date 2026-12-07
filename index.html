@@ -100,6 +100,7 @@ details summary{cursor:pointer;font-weight:700;min-height:32px}
    <textarea id="raw" placeholder="西宮市立越木岩幼稚園まで194m(徒歩3分)&#10;セブンイレブン 西宮樋之池町店まで448m(徒歩6分)&#10;…"></textarea>
    <p class="hint">スクショは、写真アプリで文字を長押し →「すべてを選択」→ コピーで、そのまま貼れます。何枚分でも足していけます。</p>
    <button class="btn main" id="go" type="button">読み取って地図に重ねる</button>
+   <button class="btn sm" id="reset" type="button" style="margin-top:8px">施設を全部消して、貼り付けから読み直す</button>
    <div id="status" role="status"></div>
   </div>
 
@@ -122,6 +123,9 @@ details summary{cursor:pointer;font-weight:700;min-height:32px}
     <div class="set"><span>距離の種類</span><div class="seg" id="kind"><button type="button" data-v="road">道のり</button><button type="button" data-v="line">直線</button></div><span></span></div>
     <div class="set"><span>回り道の度合い</span><input type="range" id="k" min="1" max="1.8" step="0.05"><output id="kOut"></output></div>
     <div class="set"><span>位置のゆとり</span><input type="range" id="slack" min="0" max="200" step="10"><output id="slackOut"></output></div>
+    <label for="gk">Googleマップのキー（任意）</label>
+    <div class="row"><input type="text" id="gk" placeholder="AIza…" autocomplete="off" style="flex:1"><button class="btn sm" id="gkSave" type="button">保存</button></div>
+    <p class="hint">入れると、施設探しにGoogleマップのデータを使います（小さなお店や保育園も見つかりやすくなります）。キーはこの端末にだけ保存されます。</p>
     <ul class="tips">
      <li>不動産広告の距離はふつう<b>道のり</b>です。家と施設のまっすぐの距離は「道のり÷回り道の度合い」から「道のり」の間に入るので、その幅を輪にしています。</li>
      <li>徒歩分しかないときは、広告のルール（<b>80m＝1分</b>、端数は切り上げ）で道のりに直します。例：3分＝161〜240m。</li>
@@ -168,14 +172,18 @@ const status=t=>{$('status').textContent=t};
 /* ---------- 周辺情報の読み取り ---------- */
 function clean(n){return n.replace(/^[・\-\s]+/,'').replace(/[\s:：]+$/,'').replace(/\s*(より|から|まで|迄)$/,'').trim()}
 const SEP='(?:まで|迄|より|から)';
+const isMeas=l=>/^[(（]?\s*(?:約)?\s*[\d.,]+\s*(?:km|m)\s*[)）]?$/i.test(l)||/^[(（]?\s*(?:徒歩|歩いて)?\s*(?:約)?\s*\d+\s*分\s*[)）]?$/.test(l)||/^(?:約)?[\d.,]+\s*(?:km|m)\s*[(（]?\s*徒歩\s*\d+\s*分\s*[)）]?$/i.test(l);
 function parseText(t){
  t=z2h(t).replace(/\r/g,'');
  const lines=t.split('\n').map(s=>s.trim()).filter(Boolean),out=[];
  for(const l of lines){
   const prev=out[out.length-1];
-  const cont=prev!=null&&/(徒歩|約|[(（]|[\d.,]|まで|迄|km|m)$/.test(prev)&&/^(\d|[)）分]|徒歩|約|m|km)/.test(l)&&!/まで|迄/.test(l);
+  const cont=prev!=null&&/(徒歩|約|[(（]|[\d.,]|まで|迄|km|m)$/.test(prev)&&/^[\d.,\s約徒歩分()（）kmKM]+$/.test(l)&&!isMeas(l);
   const head=prev!=null&&!/\d/.test(prev)&&/(?:[都道府県市区町村]立|私立|国立|株式会社|生活協同組合|コープこうべ|医療法人|社会福祉法人)$/.test(prev);
-  if(cont||head)out[out.length-1]+=(head?'':'')+l;else out.push(l);
+  if(cont)out[out.length-1]+=l;
+  else if(head)out[out.length-1]+=' '+l;
+  else if(prev!=null&&isMeas(l))out[out.length-1]+=' '+l;
+  else out.push(l);
  }
  const items=[];let cat='';
  const M='(km|m)(?![2²])';
@@ -215,21 +223,66 @@ function variants(name){
  if(parts.length>1){push(parts.slice(-2).join(' '));const last=parts[parts.length-1];if(!/^\S{1,4}店$/.test(last))push(last)}
  return v;
 }
-async function findPlace(it,c){
- const vb=c?box(c,4500):null;let cands=[];
- for(const q of variants(it.name)){
-  const p={q,limit:5};if(vb){p.viewbox=vb;p.bounded=1}
-  const res=await cached('n|'+q+'|'+(vb||''),()=>nom(p));
+const nz=t=>z2h(t).normalize('NFKC').toLowerCase().replace(/[\s\-‐－ー−―・･()（）「」]/g,'').replace(/ノ/g,'之').replace(/ヶ/g,'ケ').replace(/が丘/g,'ケ丘');
+const stripQ=t=>t.replace(/^\S*?[都道府県]?\S*?[市区町村]立/,'').replace(/^(?:生活協同組合)?コープこうべ\s*/,'').replace(/^(社会福祉法人|医療法人社団|医療法人|学校法人|生活協同組合|株式会社)\S*?\s/,'').replace(/^(株式会社|医療法人社団|医療法人)\s*/,'');
+function lcs(a,b){let m=0;const p=new Array(b.length+1).fill(0);for(let i=1;i<=a.length;i++){let prev=0;for(let j=1;j<=b.length;j++){const t=p[j];p[j]=a[i-1]===b[j-1]?prev+1:0;if(p[j]>m)m=p[j];prev=t}}return m}
+let poiMem={};
+async function overpassAll(c,r){
+ const key=c.lat.toFixed(3)+','+c.lng.toFixed(3)+','+r;if(poiMem[key])return poiMem[key];
+ const q=`[out:json][timeout:25];nwr(around:${r},${c.lat.toFixed(6)},${c.lng.toFixed(6)})["name"][!"highway"][!"building:part"];out center tags qt;`;
+ let j=null,err;
+ for(const ep of['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter']){
+  try{const res=await fetch(ep+'?data='+encodeURIComponent(q));if(res.ok){j=await res.json();break}err=new Error('地図データ '+res.status)}catch(e){err=e}
+ }
+ if(!j)throw err||new Error('地図データにつながりません');
+ const out=j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lng=e.lon??e.center?.lon;const nm=t.name||'';const full=t.brand?t.brand+(t.branch||''):'';return{lat,lng,label:nm+(t.branch&&!nm.includes(t.branch)?' '+t.branch:''),keys:[nz(nm),nz(nm+(t.branch||'')),nz(full),nz(t['name:ja']||'')].filter(k=>k.length>=2)}}).filter(p=>p.lat!=null);
+ poiMem[key]=out;return out;
+}
+function matchPoi(name,pois,c){
+ const last=name.trim().split(/\s+/).slice(-1)[0];
+ const qs=[...new Set([nz(name),nz(stripQ(name)),/店$/.test(last)?'':nz(last)])].filter(q=>q.length>=3);
+ const scored=[];
+ for(const p of pois){let best=0;
+  for(const q of qs)for(const k of p.keys){
+   let sc=0;
+   if(q===k)sc=100;
+   else if(k.length>=3&&(k.includes(q)||(q.includes(k)&&k.length>=q.length*.75)))sc=60+35*Math.min(q.length,k.length)/Math.max(q.length,k.length);
+   else{const l=lcs(q,k);if(l>=4)sc=70*l/Math.max(q.length,k.length)}
+   if(sc>best)best=sc}
+  if(best>=45)scored.push({lat:p.lat,lng:p.lng,label:p.label,sc:best,d:distM(p,c)})}
+ scored.sort((a,b)=>b.sc-a.sc||a.d-b.d);
+ return scored.slice(0,5);
+}
+let gReady=null,gBad=false;
+const withTO=(pr,ms)=>Promise.race([pr,new Promise((_,ng)=>setTimeout(()=>ng(new Error('応答がありません')),ms))]);
+window.gm_authFailure=()=>{gBad=true;status('Googleマップのキーが使えません。キーの制限（このサイトのURL）と、Places API (New)・Maps JavaScript API が有効かを確かめてください。')};
+function gKey(){try{return localStorage.getItem('iesagashi.gkey')||''}catch(e){return ''}}
+function loadGoogle(key){
+ if(gReady)return gReady;
+ gReady=new Promise((ok,ng)=>{window.__gInit=()=>ok();const sc=document.createElement('script');sc.src='https://maps.googleapis.com/maps/api/js?'+new URLSearchParams({key,v:'weekly',loading:'async',language:'ja',region:'JP',callback:'__gInit'});sc.onerror=()=>{gReady=null;ng(new Error('Googleマップを読み込めません'))};document.head.appendChild(sc)});
+ return gReady;
+}
+async function googleFind(name,c,area){
+ if(gBad)throw new Error('キーが使えません');
+ await withTO(loadGoogle(gKey()),10000);const{Place}=await withTO(google.maps.importLibrary('places'),10000);
+ const{places}=await withTO(Place.searchByText({textQuery:name,fields:['displayName','location','formattedAddress'],locationBias:{center:{lat:c.lat,lng:c.lng},radius:3000},maxResultCount:5,language:'ja',region:'jp'}),10000);
+ return (places||[]).map(p=>({lat:p.location.lat(),lng:p.location.lng(),label:(p.displayName||'')+' / '+String(p.formattedAddress||'').replace(/^日本、?〒?[\d-]*\s*/,'')})).filter(r=>distM(r,c)<6000);
+}
+async function findPlace(it,c,getPois){
+ let cands=[];
+ if(gKey()&&!gBad){
+  try{cands=await cached('g|'+it.name+'|'+c.lat.toFixed(2)+','+c.lng.toFixed(2),()=>googleFind(it.name,c));if(cands.length)return cands}
+  catch(e){status('Googleで探せませんでした（'+(e.message||e)+'）。キーの設定を確かめてください。')}
+ }
+ const pois=await getPois();
+ if(pois){cands=matchPoi(it.name,pois,c);if(cands.length)return cands}
+ const vb=box(c,4500);
+ for(const q of variants(it.name).slice(0,3)){
+  const res=await cached('n|'+q+'|'+vb,()=>nom({q,limit:5,viewbox:vb,bounded:1}));
   cands=res.map(r=>({lat:+r.lat,lng:+r.lon,label:r.display_name.split(',').slice(0,3).join(' ')}));
   if(cands.length)break;
  }
- if(!cands.length&&c){
-  for(const q of variants(it.name).slice(0,3)){
-   const res=await cached('p|'+q+'|'+c.lat.toFixed(2)+','+c.lng.toFixed(2),()=>photon(q,c));
-   cands=res.filter(r=>distM(r,c)<5000);if(cands.length)break;
-  }
- }
- if(c)cands.sort((a,b)=>distM(a,c)-distM(b,c));
+ cands.sort((a,b)=>distM(a,c)-distM(b,c));
  return cands.slice(0,5);
 }
 async function findArea(q){
@@ -382,10 +435,14 @@ async function locateAll(){
   }
   if(p.areaGeo){c={lat:p.areaGeo.lat,lng:p.areaGeo.lng};map.setView([c.lat,c.lng],15);status('地区：'+p.areaGeo.label)}
   if(!c){const ce=map.getCenter();c={lat:ce.lat,lng:ce.lng};if(map.getZoom()<13)status('地区を入れると、施設がずっと見つかりやすくなります。')}
+  let pois;
+  const far=Math.max(0,...p.items.map(i=>i.m??(i.min||0)*80));
+  const getPois=async()=>{if(pois!==undefined)return pois;const keep=$('status').textContent;status('まわりの地図データを読み込んでいます…（10秒ほど）');
+   try{pois=await withTO(overpassAll(c,Math.round(Math.min(3500,Math.max(1200,far+400)))),40000);status(keep)}catch(e){pois=null;status('地図データを読めませんでした（'+e.message+'）。別の方法で探します。')}return pois};
   const done=new Set();let n=0,found=0,stopped=false,it;
   while(!stopped&&(it=p.items.find(i=>i.lat==null&&!i.manual&&!done.has(i)))){
    done.add(it);n++;status(`施設を探しています… ${n}「${it.name.slice(0,14)}」`);
-   try{const cs=await findPlace(it,c);it.tried=true;if(cs.length){it.cands=cs;it.ci=0;it.lat=cs[0].lat;it.lng=cs[0].lng;found++}}
+   try{const cs=await findPlace(it,c,getPois);it.tried=true;if(cs.length){it.cands=cs;it.ci=0;it.lat=cs[0].lat;it.lng=cs[0].lng;found++}}
    catch(err){if(err.stop){stopped=true;status('検索サービスが混み合っています。1〜2分おいて、もう一度ボタンを押してください。')}else{it.tried=true;status('検索サービスにつながりません（'+err.message+'）。')}}
    renderFacs();persist();
   }
@@ -429,6 +486,9 @@ $('propSel').onchange=e=>{
  else{delArm=false;store.cur=v}
  persist();show();
 };
+$('reset').onclick=()=>{const p=P();if(busy)return;p.items=[];p.deleted=[];persist();renderFacs(true);draw(false);$('go').click()};
+$('gk').value=gKey();
+$('gkSave').onclick=()=>{const v=$('gk').value.trim(),old=gKey();try{v?localStorage.setItem('iesagashi.gkey',v):localStorage.removeItem('iesagashi.gkey')}catch(e){}if(v!==old&&window.google&&window.google.maps){save(KEY,store);location.reload();return}gBad=false;P().items.forEach(i=>{if(!i.manual&&i.tried&&i.lat==null)i.tried=false});status(v?'キーを保存しました。「読み取って地図に重ねる」で探し直せます。':'キーを消しました。');renderFacs(true)};
 $('newProp').onclick=()=>{const n=newProp();store.props.unshift(n);store.cur=n.id;persist();show();$('pName').focus()};
 show();
 }
